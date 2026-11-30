@@ -38,3 +38,10 @@ OUTPUT_PATH = f"{VOLUME_ROOT}/output/latest"
 # app.yaml -> JOB_ID (valueFrom: job)
 # ----------------------------------------------------------
 JOB_ID = os.getenv("JOB_ID", "").strip()
+
+# ----------------------------------------------------------
+# Time zone used to show dates and times in the app
+# (Databricks stores them in UTC). Override with the
+# APP_TIMEZONE env var in app.yaml if needed.
+# ----------------------------------------------------------
+DISPLAY_TIMEZONE = os.getenv("APP_TIMEZONE", "Asia/Kolkata")
