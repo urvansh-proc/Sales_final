@@ -1,0 +1,21 @@
+# Databricks Apps runtime configuration.
+# Databricks reads this file on every deploy (from a Git folder or straight from GitHub).
+#
+# IMPORTANT: this file must sit at the ROOT of the GitHub repo, next to app.py
+# and requirements.txt. If it is inside a sub-folder, the deploy fails with
+# "No command to run and no Python file found" / "Failed to load app spec".
+#
+# Do NOT add --server.port / --server.address here: Databricks Apps sets
+# STREAMLIT_SERVER_PORT and STREAMLIT_SERVER_ADDRESS for you.
+
+command: ["streamlit", "run", "app.py"]
+
+env:
+  # Resolves to the Job ID of the job added as an App resource with key "job".
+  - name: JOB_ID
+    valueFrom: job
+
+  # Resolves to "/Volumes/<catalog>/<schema>/<volume>" for the volume added
+  # as an App resource with key "volume".
+  - name: VOLUME_ROOT
+    valueFrom: volume

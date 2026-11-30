@@ -1,0 +1,151 @@
+/* ==========================================================
+Sales Crediting Accelerator - Dashboard Theme
+========================================================== */
+
+/* ---------- Global ---------- */
+
+html, body, [class*="css"]{
+    font-family:"Segoe UI",sans-serif;
+    background:#F8FAFC;
+}
+
+#MainMenu,
+footer,
+header{
+    visibility:hidden;
+}
+
+.block-container{
+    padding-top:1rem;
+    padding-bottom:0.5rem;
+    max-width:1500px;
+}
+
+/* ---------- Sidebar ---------- */
+
+[data-testid="stSidebar"]{
+    background:#111827;
+    width:270px !important;
+    min-width:270px !important;
+    border-right:1px solid #1F2937;
+}
+
+[data-testid="stSidebar"] h2,
+[data-testid="stSidebar"] p,
+[data-testid="stSidebar"] span,
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] a{
+    color:#F9FAFB !important;
+}
+
+[data-testid="stSidebar"] a{
+    text-decoration:none;
+    border-radius:10px;
+    padding:8px 10px;
+}
+
+[data-testid="stSidebar"] a:hover{
+    background:#1F2937;
+}
+
+[data-testid="stSidebarNav"]{
+    display:none;
+}
+
+[data-testid="collapsedControl"]{
+    display:none;
+}
+
+/* ---------- Hero ---------- */
+
+.hero{
+    background:linear-gradient(135deg,#2563EB,#4F8EF7);
+    color:white;
+    border-radius:18px;
+    padding:22px 28px;
+    min-height:120px;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+}
+
+.hero h1{
+    margin:0;
+    font-size:30px;
+    font-weight:700;
+}
+
+.hero p{
+    margin-top:8px;
+    font-size:15px;
+    opacity:.95;
+}
+
+/* ---------- KPI ---------- */
+
+.metric{
+    background:white;
+    border:1px solid #E5E7EB;
+    border-radius:16px;
+    min-height:120px;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    align-items:center;
+    box-shadow:0 4px 10px rgba(0,0,0,.05);
+}
+
+.metric h2{
+    margin:0;
+    color:#2563EB;
+    font-size:28px;
+}
+
+.metric p{
+    margin-top:8px;
+    color:#6B7280;
+    font-size:13px;
+}
+
+/* ---------- Buttons ---------- */
+
+.stButton>button{
+    width:100%;
+    height:44px;
+    border-radius:10px;
+    font-weight:600;
+}
+
+/* ---------- Dataframe ---------- */
+
+[data-testid="stDataFrame"]{
+    border:1px solid #E5E7EB;
+    border-radius:14px;
+}
+
+/* ---------- Metrics ---------- */
+
+div[data-testid="metric-container"]{
+    border:1px solid #E5E7EB;
+    border-radius:14px;
+    box-shadow:0 3px 8px rgba(0,0,0,.05);
+    padding:10px;
+}
+
+/* ---------- Alerts ---------- */
+
+div[data-testid="stSuccess"]{
+    border-radius:10px;
+}
+
+/* ---------- Divider ---------- */
+
+hr{
+    border-color:#E5E7EB;
+}
+
+/* ---------- Footer ---------- */
+
+footer{
+    visibility:hidden;
+}
