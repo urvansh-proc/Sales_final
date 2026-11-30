@@ -1,9 +1,19 @@
 """
-Single shared Databricks WorkspaceClient + small helpers for Volume files.
+Shared Databricks clients + small helpers for Volume files.
 
-Inside Databricks Apps the client authenticates automatically as the app's
-service principal (DATABRICKS_HOST / CLIENT_ID / CLIENT_SECRET are injected
-by the platform), so no tokens or VS Code profiles are needed.
+Two identities are used:
+
+* Files in the Unity Catalog Volume (upload, download, list) use the
+  signed-in USER's identity ("user authorization"). Once the app has the
+  `files.files` scope, Databricks forwards the user's token in the
+  x-forwarded-access-token header, so the app gets the same volume access
+  as the person using it - just like when the app ran locally.
+
+* Starting and checking the Job uses the APP's service principal, which gets
+  "Can manage run" through the Job resource (key "job").
+
+If no user token is present (scope not added yet, or running locally),
+file operations fall back to the app's own identity.
 """
 
 import io
@@ -15,13 +25,35 @@ from databricks.sdk import WorkspaceClient
 
 @st.cache_resource(show_spinner=False)
 def get_client() -> WorkspaceClient:
-    """Create the WorkspaceClient once per app process and reuse it."""
+    """App identity: the service principal in Databricks Apps, your login locally."""
     return WorkspaceClient()
+
+
+def _user_token():
+    """The signed-in user's token forwarded by Databricks Apps (or None)."""
+    try:
+        return st.context.headers.get("x-forwarded-access-token")
+    except Exception:
+        return None
+
+
+def get_user_client() -> WorkspaceClient:
+    """Client that acts as the signed-in user; falls back to the app identity."""
+    token = _user_token()
+    if not token:
+        return get_client()
+    # auth_type="pat" makes the SDK use only this token and ignore the
+    # service principal's DATABRICKS_CLIENT_ID / SECRET in the environment.
+    return WorkspaceClient(
+        host=get_client().config.host,
+        token=token,
+        auth_type="pat",
+    )
 
 
 def upload_bytes(path: str, data: bytes, overwrite: bool = True) -> str:
     """Upload raw bytes to a Unity Catalog Volume path."""
-    get_client().files.upload(path, io.BytesIO(data), overwrite=overwrite)
+    get_user_client().files.upload(path, io.BytesIO(data), overwrite=overwrite)
     return path
 
 
@@ -32,9 +64,14 @@ def upload_json(path: str, payload: dict) -> str:
 
 def download_bytes(path: str) -> bytes:
     """Download a file from a Volume path."""
-    return get_client().files.download(path).contents.read()
+    return get_user_client().files.download(path).contents.read()
 
 
 def list_directory(path: str):
     """List files in a Volume directory."""
-    return list(get_client().files.list_directory_contents(path))
+    return list(get_user_client().files.list_directory_contents(path))
+
+
+def delete_file(path: str) -> None:
+    """Delete a file from a Volume path."""
+    get_user_client().files.delete(path)
