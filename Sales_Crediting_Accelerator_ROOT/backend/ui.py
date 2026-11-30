@@ -2,9 +2,24 @@
 Shared UI helpers used by every page.
 """
 
+from datetime import datetime, timezone
+
 import streamlit as st
 
-from config.settings import ASSETS_DIR
+from backend.app_state import initialize_state
+from config.settings import ASSETS_DIR, DISPLAY_TIMEZONE
+
+
+def format_time(epoch_ms, fmt: str = "%d %b %Y, %H:%M") -> str:
+    """Databricks timestamp (ms since 1970, UTC) -> e.g. '30 Nov 2026, 14:05' in the app's time zone."""
+    if not epoch_ms:
+        return "-"
+    moment = datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+        return moment.astimezone(ZoneInfo(DISPLAY_TIMEZONE)).strftime(fmt)
+    except Exception:
+        return moment.strftime(fmt) + " UTC"
 
 
 def load_css(filename: str, warn_if_missing: bool = False) -> None:
@@ -21,6 +36,10 @@ def load_css(filename: str, warn_if_missing: bool = False) -> None:
 
 def render_sidebar() -> None:
     """Sidebar navigation (built-in page nav is hidden in .streamlit/config.toml)."""
+    # Every page calls render_sidebar(), so this is where a new browser
+    # session reloads saved uploads, mappings and configuration.
+    initialize_state()
+
     with st.sidebar:
         st.markdown("##  Sales Crediting")
         st.caption("Accelerator")
