@@ -18,6 +18,9 @@ file operations fall back to the app's own identity.
 
 import io
 import json
+import urllib.parse
+
+import requests
 
 import streamlit as st
 from databricks.sdk import WorkspaceClient
@@ -52,8 +55,32 @@ def get_user_client() -> WorkspaceClient:
 
 
 def upload_bytes(path: str, data: bytes, overwrite: bool = True) -> str:
-    """Upload raw bytes to a Unity Catalog Volume path."""
-    get_user_client().files.upload(path, io.BytesIO(data), overwrite=overwrite)
+    """Upload raw bytes to a Unity Catalog Volume path.
+
+    Calls the Files REST API directly with plain bytes instead of
+    `files.upload(path, io.BytesIO(...))`. Some databricks-sdk versions
+    call len() on the stream (e.g. in request logging / upload planning),
+    which fails with: object of type '_io.BytesIO' has no len().
+    """
+    client = get_user_client()
+    url = (
+        f"{client.config.host.rstrip('/')}/api/2.0/fs/files"
+        f"{urllib.parse.quote(path)}"
+    )
+    headers = dict(client.config.authenticate())
+    headers["Content-Type"] = "application/octet-stream"
+
+    resp = requests.put(
+        url,
+        params={"overwrite": "true" if overwrite else "false"},
+        data=bytes(data),
+        headers=headers,
+        timeout=300,
+    )
+    if resp.status_code >= 300:
+        raise RuntimeError(
+            f"Volume upload failed ({resp.status_code}) for {path}: {resp.text[:300]}"
+        )
     return path
 
 
