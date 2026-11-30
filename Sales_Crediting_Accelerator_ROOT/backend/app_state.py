@@ -15,7 +15,7 @@ import json
 import pandas as pd
 import streamlit as st
 
-from backend.databricks_client import download_bytes, get_client
+from backend.databricks_client import delete_file, download_bytes, get_client
 from config.required_columns import REQUIRED_COLUMNS
 from config.required_files import REQUIRED_FILES
 from config.settings import CONFIG_PATH, JOB_ID, MANIFEST_PATH, MAPPING_PATH
@@ -202,3 +202,34 @@ def get_recent_runs(limit: int = 5):
         })
 
     return runs
+
+
+# ==========================================================
+# Start a fresh run (clears saved progress)
+# ==========================================================
+
+def reset_run(keep_configuration: bool = True) -> None:
+    """
+    Forget the saved upload list and column mapping (on the Volume and in
+    this session) so the app starts clean. The uploaded CSVs and past
+    pipeline outputs are NOT deleted. Configuration is kept unless asked.
+    """
+    paths = [MANIFEST_PATH, MAPPING_PATH]
+    if not keep_configuration:
+        paths.append(CONFIG_PATH)
+
+    for path in paths:
+        try:
+            delete_file(path)
+        except Exception:
+            pass  # already missing: fine
+
+    for key in ("uploaded_files", "column_mapping", "submitted",
+                "upload_key_version", "_upload_flash"):
+        st.session_state.pop(key, None)
+    if not keep_configuration:
+        st.session_state.pop("config", None)
+
+    st.session_state["uploaded_files"] = {}
+    st.session_state["column_mapping"] = {}
+    st.session_state["submitted"] = False
