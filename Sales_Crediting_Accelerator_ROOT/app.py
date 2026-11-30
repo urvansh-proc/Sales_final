@@ -19,6 +19,7 @@ st.set_page_config(
 from config.required_files import REQUIRED_FILES
 from backend.app_state import (
     initialize_state,
+    reset_run,
     get_uploaded_count,
     get_total_files,
     get_mapped_columns,
@@ -90,6 +91,7 @@ with right:
 
 c1, c2 = st.columns(2)
 if c1.button("🚀 Start New Run", use_container_width=True):
+    reset_run()
     st.switch_page("pages/2_Upload_Files.py")
 c2.button("📘 Documentation", use_container_width=True)
 
