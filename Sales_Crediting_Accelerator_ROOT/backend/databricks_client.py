@@ -54,22 +54,29 @@ def get_user_client() -> WorkspaceClient:
     )
 
 
-def upload_bytes(path: str, data: bytes, overwrite: bool = True) -> str:
-    """Upload raw bytes to a Unity Catalog Volume path.
+def _is_scope_or_permission_error(exc: Exception) -> bool:
+    """True for 401/403 style failures (token missing a scope, no permission)."""
+    text = str(exc).lower()
+    return any(k in text for k in ("403", "401", "scope", "permission", "forbidden", "denied"))
 
-    Calls the Files REST API directly with plain bytes instead of
-    `files.upload(path, io.BytesIO(...))`. Some databricks-sdk versions
-    call len() on the stream (e.g. in request logging / upload planning),
-    which fails with: object of type '_io.BytesIO' has no len().
-    """
-    client = get_user_client()
+
+def _try_user_then_app(operation):
+    """Run operation(client) as the user; if that is refused, retry as the app."""
+    try:
+        return operation(get_user_client())
+    except Exception as exc:
+        if _user_token() and _is_scope_or_permission_error(exc):
+            return operation(get_client())
+        raise
+
+
+def _put_bytes(client: WorkspaceClient, path: str, data: bytes, overwrite: bool) -> None:
     url = (
         f"{client.config.host.rstrip('/')}/api/2.0/fs/files"
         f"{urllib.parse.quote(path)}"
     )
     headers = dict(client.config.authenticate())
     headers["Content-Type"] = "application/octet-stream"
-
     resp = requests.put(
         url,
         params={"overwrite": "true" if overwrite else "false"},
@@ -81,6 +88,15 @@ def upload_bytes(path: str, data: bytes, overwrite: bool = True) -> str:
         raise RuntimeError(
             f"Volume upload failed ({resp.status_code}) for {path}: {resp.text[:300]}"
         )
+
+
+def upload_bytes(path: str, data: bytes, overwrite: bool = True) -> str:
+    """Upload raw bytes to a Unity Catalog Volume path.
+
+    Uses plain bytes over the Files REST API (avoids the SDK's BytesIO len()
+    error). Tries the signed-in user's token first, then the app identity.
+    """
+    _try_user_then_app(lambda c: _put_bytes(c, path, data, overwrite))
     return path
 
 
@@ -91,14 +107,14 @@ def upload_json(path: str, payload: dict) -> str:
 
 def download_bytes(path: str) -> bytes:
     """Download a file from a Volume path."""
-    return get_user_client().files.download(path).contents.read()
+    return _try_user_then_app(lambda c: c.files.download(path).contents.read())
 
 
 def list_directory(path: str):
     """List files in a Volume directory."""
-    return list(get_user_client().files.list_directory_contents(path))
+    return _try_user_then_app(lambda c: list(c.files.list_directory_contents(path)))
 
 
 def delete_file(path: str) -> None:
     """Delete a file from a Volume path."""
-    get_user_client().files.delete(path)
+    _try_user_then_app(lambda c: c.files.delete(path))
