@@ -11,6 +11,12 @@
 command: ["streamlit", "run", "app.py"]
 
 env:
+  # Hide Streamlit's built-in page list; the app draws its own sidebar menu.
+  # (Same setting as .streamlit/config.toml, set here so it works even if
+  # the hidden .streamlit folder didn't get uploaded to GitHub.)
+  - name: STREAMLIT_CLIENT_SHOW_SIDEBAR_NAVIGATION
+    value: "false"
+
   # Resolves to the Job ID of the job added as an App resource with key "job".
   - name: JOB_ID
     valueFrom: job
