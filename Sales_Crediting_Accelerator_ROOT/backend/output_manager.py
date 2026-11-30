@@ -7,13 +7,13 @@ visible after reruns, page switches and browser refreshes.
 """
 
 import io
-from datetime import datetime, timezone
 
 import pandas as pd
 import streamlit as st
 from databricks.sdk.errors import NotFound
 
-from backend.databricks_client import download_bytes, list_directory
+from backend.databricks_client import delete_file, download_bytes, list_directory
+from backend.ui import format_time
 from config.settings import OUTPUT_PATH
 
 # Rows shown in the on-screen table. The download always has every row.
@@ -71,22 +71,39 @@ def load_latest_output():
     # Reuse the original bytes for the download when there is a single file.
     csv_bytes = raw_parts[0] if len(raw_parts) == 1 else df.to_csv(index=False).encode("utf-8")
 
-    updated = ""
-    if newest.last_modified:
-        updated = datetime.fromtimestamp(
-            newest.last_modified / 1000, tz=timezone.utc
-        ).strftime("%d %b %Y, %H:%M UTC")
-
     output = {
         "df": df,
         "csv_bytes": csv_bytes,
         "rows": len(df),
         "columns": len(df.columns),
-        "updated": updated,
+        "updated": format_time(newest.last_modified),
         "source": OUTPUT_PATH if len(chosen) > 1 else newest.path,
     }
     st.session_state[_CACHE_KEY] = {"fingerprint": fingerprint, "output": output}
     return output
+
+
+def clear_output() -> int:
+    """
+    Delete every file in the output folder (output/latest/) of the Volume.
+    Uploaded files, mappings and configuration are not touched.
+    Returns the number of files deleted.
+    """
+    try:
+        entries = list_directory(OUTPUT_PATH)
+    except NotFound:
+        entries = []
+
+    deleted = 0
+    for entry in entries:
+        if not entry.is_directory:
+            delete_file(entry.path)
+            deleted += 1
+
+    # Forget the cached output and the last run shown on Run Pipeline.
+    st.session_state.pop(_CACHE_KEY, None)
+    st.session_state.pop("pipeline_run", None)
+    return deleted
 
 
 def render_output(output: dict, key: str) -> None:
@@ -94,7 +111,7 @@ def render_output(output: dict, key: str) -> None:
     c1, c2, c3 = st.columns(3)
     c1.metric("Rows", f"{output['rows']:,}")
     c2.metric("Columns", output["columns"])
-    c3.metric("Last updated", output["updated"] or "-")
+    c3.metric("Last updated", output["updated"])
 
     df = output["df"]
     if len(df) > PREVIEW_ROWS:
