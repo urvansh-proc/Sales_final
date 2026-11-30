@@ -51,6 +51,7 @@ st.title("📂 Upload Files")
 st.caption("Upload all required input files for the Sales Crediting pipeline.")
 
 selected = len(uploaded_files)
+saved = sum(1 for info in uploaded_files.values() if info.get("path"))
 total = len(REQUIRED_FILES)
 
 progress = selected / total if total > 0 else 0
@@ -58,6 +59,7 @@ progress = selected / total if total > 0 else 0
 st.progress(progress)
 
 st.write(f"### {selected} / {total} Files Selected")
+st.caption(f"{saved} of {total} saved to the Volume.")
 
 st.divider()
 
@@ -93,25 +95,35 @@ for index, cfg in enumerate(REQUIRED_FILES):
         )
 
         if uploaded_file is not None:
-            try:
-                meta = get_file_metadata(uploaded_file)
-            except Exception as e:
-                st.error(f"Could not read {uploaded_file.name}: {e}")
+            previous = uploaded_files.get(file_id)
+            upload_id = getattr(uploaded_file, "file_id", None) or (
+                f"{uploaded_file.name}:{uploaded_file.size}"
+            )
+
+            if previous is not None and previous.get("upload_id") == upload_id:
+                # Same file as before: keep its details (and its saved path)
+                # instead of reading the whole file again on every rerun.
+                previous["uploaded_file"] = uploaded_file
+
             else:
-                previous = uploaded_files.get(file_id)
-                if previous is None or previous["filename"] != uploaded_file.name:
-                    # A new/different file means the volume copy is stale.
+                try:
+                    meta = get_file_metadata(uploaded_file)
+                except Exception as e:
+                    st.error(f"Could not read {uploaded_file.name}: {e}")
+                else:
+                    # A new file means the copy in the Volume is out of date.
                     st.session_state["submitted"] = False
 
-                uploaded_files[file_id] = {
-                    "display_name": cfg["display_name"],
-                    "uploaded_file": uploaded_file,
-                    "filename": uploaded_file.name,
-                    "rows": meta["rows"],
-                    "columns": meta["columns"],
-                    "column_names": meta["column_names"],
-                    "size": meta["file_size_mb"],
-                }
+                    uploaded_files[file_id] = {
+                        "display_name": cfg["display_name"],
+                        "uploaded_file": uploaded_file,
+                        "upload_id": upload_id,
+                        "filename": uploaded_file.name,
+                        "rows": meta["rows"],
+                        "columns": meta["columns"],
+                        "column_names": meta["column_names"],
+                        "size": meta["file_size_mb"],
+                    }
 
         # -----------------------------------------
         # DISPLAY CURRENT STATUS (inside the card column)
@@ -121,7 +133,10 @@ for index, cfg in enumerate(REQUIRED_FILES):
 
             info = uploaded_files[file_id]
 
-            st.success("✅ Selected")
+            if info.get("path"):
+                st.success("✅ Uploaded")
+            else:
+                st.warning("📎 Selected, not submitted yet")
 
             st.write(f"**{info['filename']}**")
 
@@ -154,6 +169,7 @@ with left:
                     "Rows": f"{info['rows']:,}",
                     "Columns": info["columns"],
                     "Size (MB)": info["size"],
+                    "Status": "Uploaded" if info.get("path") else "Not submitted",
                 }
             )
 
@@ -175,6 +191,11 @@ with right:
 
     st.subheader("⚡ Actions")
 
+    # Message from the previous run (set just before the page refreshed)
+    flash = st.session_state.pop("_upload_flash", None)
+    if flash:
+        st.success(flash)
+
     if st.button(
         "📤 Submit Uploads",
         use_container_width=True,
@@ -186,16 +207,28 @@ with right:
         try:
             with st.spinner("Uploading files to Unity Catalog Volume..."):
 
-                for file_id, info in uploaded_files.items():
+                for cfg in REQUIRED_FILES:
 
-                    path = save_uploaded_file(info["uploaded_file"])
+                    file_id = cfg["id"]
+                    info = uploaded_files.get(file_id)
 
-                    info["path"] = path
+                    if info is None:
+                        continue
 
+                    # Only files that aren't in the Volume yet are uploaded.
+                    if not info.get("path"):
+                        info["path"] = save_uploaded_file(info["uploaded_file"])
+
+                    # The details are saved too, so a new browser session can
+                    # show them again without reading every file.
                     manifest[file_id] = {
                         "display_name": info["display_name"],
                         "filename": info["filename"],
-                        "path": path,
+                        "path": info["path"],
+                        "rows": info["rows"],
+                        "columns": info["columns"],
+                        "column_names": info["column_names"],
+                        "size": info["size"],
                     }
 
                 upload_json(MANIFEST_PATH, manifest)
@@ -205,13 +238,18 @@ with right:
             st.error(f"❌ Upload failed: {e}")
 
         else:
-            st.session_state["submitted"] = True
-            st.success("✅ All files uploaded successfully!")
+            # Refresh the page so every card and the summary show "Uploaded".
+            st.session_state["_upload_flash"] = (
+                f"✅ {len(manifest)} file(s) saved to the Volume."
+            )
+            st.rerun()
 
-    continue_disabled = (
-        len(uploaded_files) != len(REQUIRED_FILES)
-        or not st.session_state["submitted"]
+    all_saved = all(
+        uploaded_files.get(cfg["id"], {}).get("path") for cfg in REQUIRED_FILES
     )
+    st.session_state["submitted"] = all_saved
+
+    continue_disabled = not all_saved
 
     if st.button(
         "➡ Continue to Column Mapping",
