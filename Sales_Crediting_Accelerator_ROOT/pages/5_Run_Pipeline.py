@@ -1,17 +1,16 @@
-import io
 import time
 
-import pandas as pd
 import streamlit as st
 
 st.set_page_config(
     page_title="Run Pipeline",
     page_icon="🚀",
-    layout="wide"
+    layout="wide",
 )
 
-from config.settings import JOB_ID, OUTPUT_PATH
-from backend.databricks_client import get_client, download_bytes, list_directory
+from config.settings import JOB_ID
+from backend.databricks_client import get_client
+from backend.output_manager import load_latest_output, render_output
 from backend.ui import render_sidebar
 
 render_sidebar()
@@ -31,6 +30,15 @@ if not JOB_ID.isdigit():
     )
     st.stop()
 
+# A run is finished once it reaches one of these states.
+FINISHED_STATES = {"TERMINATED", "SKIPPED", "INTERNAL_ERROR"}
+WAITING_STATES = {"PENDING", "QUEUED", "BLOCKED", "WAITING_FOR_RETRY"}
+
+# The current run lives in session state, so its status and output stay on
+# screen after reruns (download clicks, reconnects, switching pages).
+# Shape: {"run_id", "state", "result", "message", "url", "started", "finished"}
+RUN_KEY = "pipeline_run"
+
 
 def _state_name(value) -> str:
     """Turn SDK enums like RunLifeCycleState.RUNNING into 'RUNNING'."""
@@ -39,100 +47,119 @@ def _state_name(value) -> str:
     return getattr(value, "value", str(value))
 
 
-def show_output():
-    st.divider()
-    st.subheader("📊 Pipeline Output")
+def _elapsed(info: dict) -> str:
+    seconds = int((info.get("finished") or time.time()) - info["started"])
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
 
+
+def _is_running(info) -> bool:
+    return bool(info) and info["state"] not in FINISHED_STATES
+
+
+def _show_status(box, info: dict) -> None:
+    with box.container():
+        if _is_running(info):
+            if info["state"] in WAITING_STATES:
+                label, pct = "Waiting for compute…", 10
+            elif info["state"] == "TERMINATING":
+                label, pct = "Finalizing output…", 90
+            else:
+                label, pct = "Pipeline running…", 60
+            st.info(f"⏳ {label}\n\nRun ID: {info['run_id']}  |  Elapsed: {_elapsed(info)}")
+            st.progress(pct)
+
+        elif info["result"] == "SUCCESS":
+            st.success(
+                f"✅ Pipeline finished successfully in {_elapsed(info)}.\n\n"
+                f"Run ID: {info['run_id']}"
+            )
+
+        else:
+            reason = info["result"] or info["state"]
+            detail = f"\n\n{info['message']}" if info["message"] else ""
+            st.error(f"❌ Pipeline failed ({reason}).{detail}\n\nRun ID: {info['run_id']}")
+
+        if info.get("url"):
+            st.markdown(f"[Open this run in Databricks]({info['url']})")
+
+
+run_info = st.session_state.get(RUN_KEY)
+
+# -----------------------------------------------------
+# START A RUN
+# -----------------------------------------------------
+
+if st.button("🚀 Run Pipeline", use_container_width=True, disabled=_is_running(run_info)):
     try:
-        csv_path = None
-        for file in list_directory(OUTPUT_PATH):
-            if file.name.endswith(".csv"):
-                csv_path = file.path
-                break
-
-        if csv_path is None:
-            st.error("No CSV file found in the output folder.")
-            return
-
-        pdf = pd.read_csv(io.BytesIO(download_bytes(csv_path)))
-
-        st.success(f"Loaded {len(pdf)} records")
-        st.dataframe(pdf, use_container_width=True, hide_index=True)
-        st.download_button(
-            "⬇ Download Output CSV",
-            pdf.to_csv(index=False),
-            file_name="sales_crediting_output.csv",
-            mime="text/csv",
-            use_container_width=True,
-        )
-
-    except Exception as e:
-        st.error(f"Unable to load output:\n\n{e}")
-
-
-if st.button("🚀 Run Pipeline", use_container_width=True):
-
-    w = get_client()
-
-    try:
-        run = w.jobs.run_now(job_id=int(JOB_ID))
+        run = get_client().jobs.run_now(job_id=int(JOB_ID))
     except Exception as e:
         st.error(f"❌ Could not start the job: {e}")
         st.stop()
 
-    status_message = st.empty()
-    pipeline_status = st.empty()
-    timer = st.empty()
-    progress = st.progress(0)
+    run_info = {
+        "run_id": run.run_id,
+        "state": "PENDING",
+        "result": "",
+        "message": "",
+        "url": None,
+        "started": time.time(),
+        "finished": None,
+    }
+    st.session_state[RUN_KEY] = run_info
 
-    status_message.info(f"🚀 Pipeline Started\n\nRun ID: {run.run_id}")
+status_box = st.empty()
 
-    start_time = time.time()
+# -----------------------------------------------------
+# FOLLOW THE RUN (also resumes after a reconnect or page switch)
+# -----------------------------------------------------
+
+if _is_running(run_info):
+    w = get_client()
 
     while True:
+        try:
+            job = w.jobs.get_run(run_info["run_id"])
+        except Exception as e:
+            status_box.error(f"❌ Could not check the job status: {e}")
+            st.stop()
 
-        job = w.jobs.get_run(run.run_id)
+        run_info["state"] = _state_name(job.state.life_cycle_state)
+        run_info["result"] = _state_name(job.state.result_state)
+        run_info["message"] = job.state.state_message or ""
+        run_info["url"] = job.run_page_url
+        if job.start_time:
+            run_info["started"] = job.start_time / 1000
 
-        state = _state_name(job.state.life_cycle_state)
-        result = _state_name(job.state.result_state)
-
-        elapsed = int(time.time() - start_time)
-        timer.caption(f"⏱ Elapsed Time : {elapsed // 60:02d}:{elapsed % 60:02d}")
-
-        if state in ("PENDING", "QUEUED", "BLOCKED", "WAITING_FOR_RETRY"):
-
-            progress.progress(10)
-            pipeline_status.info("⏳ Waiting for compute...")
-
-        elif state == "RUNNING":
-
-            progress.progress(60)
-            pipeline_status.info("🚀 Pipeline Running...")
-
-        elif state == "TERMINATING":
-
-            progress.progress(90)
-            pipeline_status.info("⚙️ Finalizing Output...")
-
-        elif state in ("TERMINATED", "SKIPPED", "INTERNAL_ERROR"):
-
-            progress.progress(100)
-
-            if result == "SUCCESS":
-
-                status_message.success(
-                    f"✅ Pipeline Completed Successfully!\n\nRun ID: {run.run_id}"
-                )
-                pipeline_status.success("🎉 Pipeline Finished Successfully!")
-
-                show_output()
-
-            else:
-                status_message.error(
-                    f"❌ Pipeline Failed\n\nRun ID: {run.run_id}"
-                )
-                pipeline_status.error(f"Result : {result or state}")
-
+        if not _is_running(run_info):
+            run_info["finished"] = job.end_time / 1000 if job.end_time else time.time()
             break
 
+        _show_status(status_box, run_info)
         time.sleep(3)
+
+# -----------------------------------------------------
+# STATUS + OUTPUT (redrawn on every rerun from session state)
+# -----------------------------------------------------
+
+if run_info:
+    _show_status(status_box, run_info)
+
+    if run_info["result"] == "SUCCESS":
+        st.divider()
+        st.subheader("📊 Pipeline Output")
+        try:
+            output = load_latest_output()
+        except Exception as e:
+            st.error(f"❌ Could not load the output from the Volume: {e}")
+        else:
+            if output is None:
+                st.warning(
+                    "The run finished, but no CSV file was found in output/latest/ "
+                    "in the Volume. Check that the notebook writes its result there."
+                )
+            else:
+                render_output(output, key="run_page_download")
+                st.page_link("pages/6_Results.py", label="📊 Open the Results page")
+else:
+    st.caption("The latest output from earlier runs is on the Results page.")
+    st.page_link("pages/6_Results.py", label="📊 Open the Results page")
